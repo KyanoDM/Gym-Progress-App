@@ -51,8 +51,8 @@ function validateMonthFormInputs({ monthSelect, yearInput, weightInput, gymVisit
         }
     }
 
-    if (descriptionInput && descriptionInput.value.length > 750) {
-        throw new Error('Description must be 750 characters or fewer.');
+    if (descriptionInput && descriptionInput.value.length > 100) {
+        throw new Error('Description must be 100 characters or fewer.');
     }
 
     if (notesInput && notesInput.value.length > 750) {
@@ -1659,7 +1659,7 @@ function setupAddMonthForm() {
         input.addEventListener('input', update);
         update();
     }
-    bindCounter(descriptionInput, descriptionCounter, 750);
+    bindCounter(descriptionInput, descriptionCounter, 100);
     bindCounter(document.getElementById('notesInput'), document.getElementById('notesCounter'), 750);
 
     // Handle rating slider
