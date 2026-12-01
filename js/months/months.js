@@ -51,8 +51,8 @@ function validateMonthFormInputs({ monthSelect, yearInput, weightInput, gymVisit
         }
     }
 
-    if (descriptionInput && descriptionInput.value.length > 100) {
-        throw new Error('Description must be 100 characters or fewer.');
+    if (descriptionInput && descriptionInput.value.length > 750) {
+        throw new Error('Description must be 750 characters or fewer.');
     }
 
     if (notesInput && notesInput.value.length > 750) {
@@ -691,21 +691,7 @@ function populateEditForm(month) {
     }
     if (descriptionInput && month.description) {
         descriptionInput.value = month.description;
-        // Update character counter
-        const descriptionCounter = document.getElementById('descriptionCounter');
-        if (descriptionCounter) {
-            const currentLength = month.description.length;
-            descriptionCounter.textContent = currentLength;
-
-            // Change color if approaching limit
-            if (currentLength > 90) {
-                descriptionCounter.style.color = '#dc3545'; // Red
-            } else if (currentLength > 75) {
-                descriptionCounter.style.color = '#ffc107'; // Yellow
-            } else {
-                descriptionCounter.style.color = '#6c757d'; // Gray
-            }
-        }
+        descriptionInput.dispatchEvent(new Event('input'));
     }
 
     // Progress Details
@@ -729,6 +715,7 @@ function populateEditForm(month) {
     }
     if (notesInput && month.notes) {
         notesInput.value = month.notes;
+        notesInput.dispatchEvent(new Event('input'));
     }
 
     // Video - show existing video preview for uploaded files, or populate URL input for external URLs
@@ -1571,10 +1558,12 @@ function resetAddMonthForm() {
     }
 
     // Reset character counter
-    const descriptionCounter = document.getElementById('descriptionCounter');
-    if (descriptionCounter) {
-        descriptionCounter.textContent = '0';
-        descriptionCounter.style.color = '#6c757d';
+    for (const id of ['descriptionCounter', 'notesCounter']) {
+        const counter = document.getElementById(id);
+        if (counter) {
+            counter.textContent = '0';
+            counter.style.color = '';
+        }
     }
 
     // Reset video inputs state
@@ -1659,25 +1648,19 @@ function setupAddMonthForm() {
     // Initialize selectedFiles array
     window.selectedFiles = [];
 
-    // Handle description character counter
-    if (descriptionInput && descriptionCounter) {
-        // Update counter on page load
-        descriptionCounter.textContent = descriptionInput.value.length;
-
-        descriptionInput.addEventListener('input', (e) => {
-            const currentLength = e.target.value.length;
-            descriptionCounter.textContent = currentLength;
-
-            // Change color if approaching limit
-            if (currentLength > 90) {
-                descriptionCounter.style.color = '#dc3545'; // Red
-            } else if (currentLength > 75) {
-                descriptionCounter.style.color = '#ffc107'; // Yellow
-            } else {
-                descriptionCounter.style.color = '#6c757d'; // Gray
-            }
-        });
+    // Character counters (turn yellow at 75%, red at 90% of the limit)
+    function bindCounter(input, counter, max) {
+        if (!input || !counter) return;
+        const update = () => {
+            const len = input.value.length;
+            counter.textContent = len;
+            counter.style.color = len > max * 0.9 ? '#dc3545' : len > max * 0.75 ? '#ffc107' : '';
+        };
+        input.addEventListener('input', update);
+        update();
     }
+    bindCounter(descriptionInput, descriptionCounter, 750);
+    bindCounter(document.getElementById('notesInput'), document.getElementById('notesCounter'), 750);
 
     // Handle rating slider
     if (ratingInput && ratingValue) {
