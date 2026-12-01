@@ -20,6 +20,7 @@ import {
     getStorage,
     ref as storageRef,
     uploadBytes,
+    uploadBytesResumable,
     getDownloadURL,
     deleteObject,
     ref
@@ -1956,6 +1957,8 @@ async function handleAddMonth() {
         throw new Error(`${month.charAt(0).toUpperCase() + month.slice(1)} ${year} already exists.`);
     }
 
+    resetUploadTracker(videoFileInput.files[0]);
+
     // Upload images if any - use selectedFiles array for better control
     let imageUrls = [];
     let coverURL = '';
@@ -1979,7 +1982,7 @@ async function handleAddMonth() {
         videoUrl = videoResult.url;
         videoType = videoResult.type;
     } else if (videoUrlInput.value.trim()) {
-        updateProgress(60, `<div class="progress-step"><i class="bi bi-link-45deg me-1"></i>Adding video URL</div>`);
+        updateStatus(`<div class="progress-step"><i class="bi bi-link-45deg me-1"></i>Adding video URL</div>`);
         videoUrl = videoUrlInput.value.trim();
         videoType = 'url';
     }
@@ -2061,7 +2064,7 @@ async function handleEditMonth() {
 
     // Handle image deletions first
     if (window.imagesToDelete && window.imagesToDelete.length > 0) {
-        updateProgress(5, `<div class="progress-step"><i class="bi bi-trash me-1"></i>Removing old images...</div>`);
+        updateStatus( `<div class="progress-step"><i class="bi bi-trash me-1"></i>Removing old images...</div>`);
 
         const deletePromises = window.imagesToDelete.map(async (imageUrl) => {
             try {
@@ -2073,6 +2076,8 @@ async function handleEditMonth() {
         });
         await Promise.all(deletePromises);
     }
+
+    resetUploadTracker(videoFileInput.files[0]);
 
     // Upload new images if any
     let newImageUrls = [];
@@ -2113,7 +2118,7 @@ async function handleEditMonth() {
     // Check if user explicitly marked existing video for deletion
     if (window.videoToDelete && currentMonthData.videoUrl && currentMonthData.videoUrl.includes('firebasestorage.googleapis.com')) {
         videoHasChanged = true;
-        updateProgress(55, `<div class="progress-step"><i class="bi bi-trash me-1"></i>Removing video...</div>`);
+        updateStatus( `<div class="progress-step"><i class="bi bi-trash me-1"></i>Removing video...</div>`);
         try {
             const oldVideoRef = ref(storage, currentMonthData.videoUrl);
             await deleteObject(oldVideoRef);
@@ -2128,7 +2133,7 @@ async function handleEditMonth() {
         videoHasChanged = true;
         // Delete old video if it exists and is a storage file
         if (currentMonthData.videoUrl && currentMonthData.videoUrl.includes('firebasestorage.googleapis.com')) {
-            updateProgress(55, `<div class="progress-step"><i class="bi bi-trash me-1"></i>Removing old video...</div>`);
+            updateStatus( `<div class="progress-step"><i class="bi bi-trash me-1"></i>Removing old video...</div>`);
             try {
                 const oldVideoRef = ref(storage, currentMonthData.videoUrl);
                 await deleteObject(oldVideoRef);
@@ -2152,7 +2157,7 @@ async function handleEditMonth() {
         if (newVideoUrl) {
             // Delete old video if it was a storage file and now switching to URL
             if (currentMonthData.videoUrl && currentMonthData.videoUrl.includes('firebasestorage.googleapis.com')) {
-                updateProgress(60, `<div class="progress-step"><i class="bi bi-trash me-1"></i>Removing old video file...</div>`);
+                updateStatus( `<div class="progress-step"><i class="bi bi-trash me-1"></i>Removing old video file...</div>`);
                 try {
                     const oldVideoRef = ref(storage, currentMonthData.videoUrl);
                     await deleteObject(oldVideoRef);
@@ -2161,12 +2166,12 @@ async function handleEditMonth() {
                 }
             }
 
-            updateProgress(70, `<div class="progress-step"><i class="bi bi-link-45deg me-1"></i>Updating video URL</div>`);
+            updateStatus( `<div class="progress-step"><i class="bi bi-link-45deg me-1"></i>Updating video URL</div>`);
             videoUrl = newVideoUrl;
             videoType = 'url';
         } else if (window.existingVideoUrl && !window.existingVideoUrl.includes('firebasestorage.googleapis.com')) {
             // External URL was cleared
-            updateProgress(60, `<div class="progress-step"><i class="bi bi-trash me-1"></i>Removing video URL...</div>`);
+            updateStatus( `<div class="progress-step"><i class="bi bi-trash me-1"></i>Removing video URL...</div>`);
             videoUrl = '';
             videoType = '';
         }
@@ -2174,7 +2179,7 @@ async function handleEditMonth() {
 
     // Skip video processing progress if video didn't change
     if (!videoHasChanged && !window.selectedFiles?.length && !window.imagesToDelete?.length) {
-        updateProgress(90, `<div class="progress-step"><i class="bi bi-pencil me-1"></i>Updating month details...</div>`);
+        updateStatus( `<div class="progress-step"><i class="bi bi-pencil me-1"></i>Updating month details...</div>`);
     }
 
     // Prepare updated month data
@@ -2236,6 +2241,11 @@ function hideUploadProgress() {
     }
 }
 
+function updateStatus(details) {
+    const progressDetails = document.getElementById('progressDetails');
+    if (progressDetails && details) progressDetails.innerHTML = details;
+}
+
 function updateProgress(percentage, details = '') {
     const progressBar = document.getElementById('progressBar');
     const progressText = document.getElementById('progressText');
@@ -2284,34 +2294,66 @@ function enableModalClose() {
 }
 
 // Enhanced upload functions with progress tracking
+// Byte-based upload progress: the bar shows the % of all MB (images + video) sent
+const uploadTracker = { total: 0, done: 0, videoBytes: 0 };
+const UPLOAD_SHARE = 95; // the last 5% is saving the month data
+
+function resetUploadTracker(videoFile) {
+    uploadTracker.total = 0;
+    uploadTracker.done = 0;
+    uploadTracker.videoBytes = videoFile ? videoFile.size : 0;
+}
+
+function formatMB(bytes) {
+    return (bytes / (1024 * 1024)).toFixed(1);
+}
+
+function updateUploadBytes(extraBytes, label) {
+    const total = uploadTracker.total || 1;
+    const sent = Math.min(uploadTracker.done + extraBytes, total);
+    const pct = (sent / total) * UPLOAD_SHARE;
+    updateProgress(pct, `<div class="progress-step"><i class="bi bi-cloud-upload me-1"></i>${label} &middot; ${formatMB(sent)} / ${formatMB(total)} MB</div>`);
+}
+
+function putFile(fileRef, file, metadata, label) {
+    return new Promise((resolve, reject) => {
+        const task = uploadBytesResumable(fileRef, file, metadata);
+        task.on('state_changed',
+            (snap) => updateUploadBytes(snap.bytesTransferred, label),
+            reject,
+            () => {
+                uploadTracker.done += file.size;
+                updateUploadBytes(0, label);
+                resolve(task.snapshot);
+            });
+    });
+}
+
 async function uploadImagesWithProgress(files, userId, month, year) {
     if (!files || files.length === 0) return [];
 
-    updateProgress(10, 'Starting image uploads...');
+    updateStatus('Preparing images...');
+
+    // Compress first so the total size is known before anything is sent
+    const prepared = [];
+    for (let i = 0; i < files.length; i++) {
+        prepared.push(await compressImage(files[i]));
+    }
+    uploadTracker.total = prepared.reduce((sum, f) => sum + f.size, 0) + uploadTracker.videoBytes;
+    uploadTracker.done = 0;
 
     const imageUrls = [];
-    const totalFiles = files.length;
+    const totalFiles = prepared.length;
 
     for (let i = 0; i < totalFiles; i++) {
-        const file = await compressImage(files[i]);
+        const file = prepared[i];
         const fileName = `${userId}_${month}_${year}_img_${i}_${Date.now()}.${file.name.split('.').pop()}`;
         const imageRef = storageRef(storage, `month_images/${userId}/${fileName}`);
 
         try {
-            // Update progress for current image
-            const baseProgress = 10 + (i / totalFiles) * 40; // Images take 40% of total progress
-            updateProgress(baseProgress, `<div class="progress-step"><i class="bi bi-image me-1"></i>Uploading image ${i + 1} of ${totalFiles}: ${file.name}</div>`);
-
-            const snapshot = await uploadBytes(imageRef, file, {
-                cacheControl: 'public,max-age=31536000'
-            });
+            const snapshot = await putFile(imageRef, file, { cacheControl: 'public,max-age=31536000' }, `Image ${i + 1} of ${totalFiles}`);
             const downloadURL = await getDownloadURL(snapshot.ref);
             imageUrls.push(downloadURL);
-
-            // Update progress after successful upload
-            const completedProgress = 10 + ((i + 1) / totalFiles) * 40;
-            updateProgress(completedProgress, `<div class="progress-step"><i class="bi bi-check-circle me-1"></i>Image ${i + 1} uploaded successfully</div>`);
-
         } catch (error) {
             throw new Error(`Failed to upload image: ${file.name}`);
         }
@@ -2341,16 +2383,14 @@ async function uploadVideoWithProgress(videoFile, userId, month, year) {
         throw new Error('Video file is too large. Maximum size is 200MB.');
     }
 
-    updateProgress(50, `<div class="progress-step"><i class="bi bi-play-circle me-1"></i>Uploading video: ${videoFile.name}</div>`);
+    if (!uploadTracker.total) { uploadTracker.total = videoFile.size; uploadTracker.done = 0; }
 
     const videoFileName = `${userId}_${month}_${year}_video_${Date.now()}.${videoFile.name.split('.').pop()}`;
     const videoRef = storageRef(storage, `month_videos/${userId}/${videoFileName}`);
 
     try {
-        const snapshot = await uploadBytes(videoRef, videoFile);
+        const snapshot = await putFile(videoRef, videoFile, undefined, 'Video');
         const videoUrl = await getDownloadURL(snapshot.ref);
-
-        updateProgress(90, `<div class="progress-step"><i class="bi bi-check-circle me-1"></i>Video uploaded successfully</div>`);
 
         return { url: videoUrl, type: 'upload' };
     } catch (error) {
